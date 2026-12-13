@@ -1,0 +1,513 @@
+<!-- Floating goo shapes: drift, pointer wake, tilt, and pixel-accurate collisions -->
+<script>
+    import { sceneScale } from "../lib/gooGrids";
+
+    // A shape collides as one circle per goo pixel, so hollows and arms count.
+    type Shape = {
+        x: number;
+        y: number;
+        px: Float32Array;
+        py: Float32Array;
+        pr: number;
+        bound: number;
+        pushing: boolean;
+    };
+    type Body = Shape & {
+        el: HTMLElement;
+        svg: SVGSVGElement;
+        vx: number;
+        vy: number;
+        rot: number;
+        rotV: number;
+        w: number;
+        h: number;
+        headroom: number;
+        phase: number;
+        squash: number;
+        pinned: boolean;
+        animated: boolean;
+        local: Local;
+    };
+    type Local = { rects: SVGRectElement[]; lx: number[]; ly: number[]; cell: number; vbW: number };
+    type Anchor = Shape & { el: HTMLElement; local: Local; k: number; cx: number[]; cy: number[] };
+    type Rect = { l: number; t: number; r: number; b: number };
+
+    const DRIFT = 24;
+    const DRAG = 0.975;
+    const ROT_DRAG = 0.9;
+    const MAX_SPEED = 320;
+    const WAKE_RADIUS = 180;
+    const WAKE_CARRY = 5;
+    const TILT = 140;
+    const TEXT_GAP = 32;
+    const TEXT_ESCAPE = 900;
+    const WALL_BOUNCE = 0.4;
+    const BODY_BOUNCE = 0.2;
+    // Circle radius covers the goo-rounded square corner.
+    const PIXEL_PAD = 1.32;
+    const SHAPE_GAP = 4;
+    const PASSES = 4;
+    const PUSH_KICK = 30;
+
+    const scene = document.getElementById("scene")!;
+    const copy = document.querySelector<HTMLElement>("#studio-intro .copy");
+    const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const bodies = new Map<HTMLElement, Body>();
+
+    let W = 0;
+    let H = 0;
+    let originX = 0;
+    let originY = 0;
+    let scale = 1;
+    let text: Rect | null = null;
+    let anchors: Anchor[] = [];
+
+    const clamp = (v: number, min: number, max: number) => Math.max(min, Math.min(max, v));
+
+    function readLocal(svg: SVGSVGElement): Local {
+        const vbW = svg.viewBox.baseVal.width;
+        const vbH = svg.viewBox.baseVal.height;
+        const rects = [...svg.querySelectorAll<SVGRectElement>(".goo-pixel")];
+        const lx: number[] = [];
+        const ly: number[] = [];
+        let cell = 0;
+        rects.forEach((rect) => {
+            cell = Number(rect.dataset.cell);
+            const x = Number(rect.dataset.hx) + cell / 2 - vbW / 2;
+            const y = Number(rect.dataset.hy) + cell / 2 - vbH / 2;
+            lx.push(x);
+            ly.push(y);
+        });
+        return { rects, lx, ly, cell, vbW };
+    }
+
+    // GooPixels jiggles each pixel with a translate; collide where it renders.
+    function wobble(rect: SVGRectElement) {
+        const list = rect.transform.baseVal;
+        if (!list.numberOfItems) return [0, 0];
+        const m = list.getItem(0).matrix;
+        return [m.e, m.f];
+    }
+
+    function svgSize(svg: SVGSVGElement) {
+        return { w: Number(svg.getAttribute("width")), h: Number(svg.getAttribute("height")) };
+    }
+
+    function makeShape(n: number): Shape {
+        return { x: 0, y: 0, px: new Float32Array(n), py: new Float32Array(n), pr: 0, bound: 0, pushing: false };
+    }
+
+    // Layout reads happen here only, never per frame.
+    function measure() {
+        const s = scene.getBoundingClientRect();
+        W = s.width;
+        H = s.height;
+        originX = s.left;
+        originY = s.top;
+        scale = sceneScale();
+        if (copy) {
+            const c = copy.getBoundingClientRect();
+            text = { l: c.left - originX, t: c.top - originY, r: c.right - originX, b: c.bottom - originY };
+        }
+        anchors = [...scene.querySelectorAll<HTMLElement>("[data-goo][data-no-float]")].map((el) => {
+            const svg = el.querySelector("svg")!;
+            const box = svg.getBoundingClientRect();
+            const local = readLocal(svg);
+            const k = svgSize(svg).w / local.vbW;
+            const shape = makeShape(local.lx.length);
+            shape.x = box.left - originX + box.width / 2;
+            shape.y = box.top - originY + box.height / 2;
+            shape.pr = (local.cell / 2) * k * PIXEL_PAD + SHAPE_GAP / 2;
+            return {
+                ...shape,
+                el,
+                local,
+                k,
+                cx: local.lx.map((x) => shape.x + x * k),
+                cy: local.ly.map((y) => shape.y + y * k),
+            };
+        });
+        for (const el of bodies.keys()) if (!el.getClientRects().length) bodies.delete(el);
+    }
+
+    function createBody(el: HTMLElement): Body {
+        const svg = el.querySelector("svg")!;
+        const box = svg.getBoundingClientRect();
+        const local = readLocal(svg);
+        el.style.left = "0px";
+        el.style.top = "0px";
+        el.style.right = "auto";
+        el.style.bottom = "auto";
+        el.dataset.float = "";
+        return {
+            ...makeShape(local.lx.length),
+            el,
+            svg,
+            local,
+            x: box.left - originX + box.width / 2,
+            y: box.top - originY + box.height / 2,
+            vx: (Math.random() - 0.5) * 60,
+            vy: (Math.random() - 0.5) * 60,
+            rot: 0,
+            rotV: (Math.random() - 0.5) * 1.5,
+            w: 0,
+            h: 0,
+            headroom: Number(el.dataset.headroom ?? 0),
+            phase: Math.random() * Math.PI * 2,
+            squash: 1,
+            pinned: false,
+            animated: getComputedStyle(svg).animationName !== "none" || el.classList.contains("spawned"),
+        };
+    }
+
+    // World pixel positions: svg animation, then the wrap's rotate and squash.
+    function updatePixels(b: Body) {
+        const { rects, lx, ly, cell, vbW } = b.local;
+        const rad = (b.rot * Math.PI) / 180;
+        const cos = Math.cos(rad);
+        const sin = Math.sin(rad);
+        let m = [1, 0, 0, 1, 0, 0];
+        let origin = [0, 0];
+        if (b.animated) {
+            const style = getComputedStyle(b.svg);
+            if (style.transform.startsWith("matrix(")) {
+                m = style.transform.slice(7, -1).split(",").map(Number);
+                origin = style.transformOrigin.split(" ").map(parseFloat);
+                origin = [origin[0] - b.w / 2, origin[1] - b.h / 2];
+            } else if (b.el.classList.contains("spawned")) {
+                b.animated = false;
+            }
+        }
+        const k = (b.w / vbW) * b.squash * Math.sqrt(Math.abs(m[0] * m[3] - m[1] * m[2]));
+        for (let i = 0; i < lx.length; i++) {
+            const [wx, wy] = wobble(rects[i]);
+            const ox = (lx[i] + wx) * (b.w / vbW) - origin[0];
+            const oy = (ly[i] + wy) * (b.w / vbW) - origin[1];
+            const ax = m[0] * ox + m[2] * oy + m[4] + origin[0];
+            const ay = m[1] * ox + m[3] * oy + m[5] + origin[1];
+            const sx = ax * b.squash;
+            const sy = ay * b.squash;
+            b.px[i] = b.x + sx * cos - sy * sin;
+            b.py[i] = b.y + sx * sin + sy * cos;
+        }
+        b.pr = (cell / 2) * k * PIXEL_PAD + SHAPE_GAP / 2;
+        fitBound(b);
+    }
+
+    // Measured from live pixels, so a stretched drag still collides.
+    function fitBound(s: Shape) {
+        let far = 0;
+        for (let i = 0; i < s.px.length; i++) far = Math.max(far, Math.hypot(s.px[i] - s.x, s.py[i] - s.y));
+        s.bound = far + s.pr;
+    }
+
+    function move(b: Body, dx: number, dy: number) {
+        b.x += dx;
+        b.y += dy;
+        for (let i = 0; i < b.px.length; i++) {
+            b.px[i] += dx;
+            b.py[i] += dy;
+        }
+    }
+
+    // ── Pointer wake: bodies near a moving cursor or finger get carried along ──
+    const ptr = { x: 0, y: 0, vx: 0, vy: 0, t: 0, live: false };
+    window.addEventListener("pointermove", (e) => {
+        const x = e.clientX - originX;
+        const y = e.clientY - originY;
+        if (ptr.live) {
+            const dt = Math.max(e.timeStamp - ptr.t, 4) / 1000;
+            ptr.vx += (clamp((x - ptr.x) / dt, -3000, 3000) - ptr.vx) * 0.5;
+            ptr.vy += (clamp((y - ptr.y) / dt, -3000, 3000) - ptr.vy) * 0.5;
+        }
+        ptr.x = x;
+        ptr.y = y;
+        ptr.t = e.timeStamp;
+        ptr.live = true;
+    }, { passive: true });
+    window.addEventListener("pointerdown", (e) => {
+        if (e.pointerType === "mouse") return;
+        ptr.x = e.clientX - originX;
+        ptr.y = e.clientY - originY;
+        ptr.t = e.timeStamp;
+        ptr.vx = 0;
+        ptr.vy = 0;
+        ptr.live = true;
+    });
+
+    // ── Tilt: phone orientation leans the whole scene ──
+    const tilt = { x: 0, y: 0 };
+    function onOrientation(e: DeviceOrientationEvent) {
+        if (e.beta === null || e.gamma === null) return;
+        tilt.x = clamp(e.gamma / 45, -1, 1);
+        tilt.y = clamp((e.beta - 35) / 45, -1, 1);
+    }
+    type OrientationWithPermission = typeof DeviceOrientationEvent & {
+        requestPermission?: () => Promise<PermissionState>;
+    };
+    const Orientation = window.DeviceOrientationEvent as OrientationWithPermission | undefined;
+    if (Orientation?.requestPermission) {
+        document.addEventListener("touchend", () => {
+            Orientation.requestPermission!()
+                .then((state) => {
+                    if (state === "granted") window.addEventListener("deviceorientation", onOrientation);
+                })
+                .catch(() => {});
+        }, { once: true });
+    } else if (Orientation) {
+        window.addEventListener("deviceorientation", onOrientation);
+    }
+
+    // ── Collisions ──
+    // Deepest pixel contact between two shapes, or null when apart.
+    function contact(a: Shape, b: Shape) {
+        const cx = a.x - b.x;
+        const cy = a.y - b.y;
+        const bound = a.bound + b.bound;
+        if (cx * cx + cy * cy >= bound * bound) return null;
+        const min = a.pr + b.pr;
+        let depth = 0;
+        let nx = 0;
+        let ny = 0;
+        for (let i = 0; i < a.px.length; i++) {
+            for (let j = 0; j < b.px.length; j++) {
+                const dx = a.px[i] - b.px[j];
+                const dy = a.py[i] - b.py[j];
+                const d2 = dx * dx + dy * dy;
+                if (d2 >= min * min) continue;
+                const d = Math.sqrt(d2);
+                if (min - d <= depth) continue;
+                depth = min - d;
+                if (d > 1e-3) [nx, ny] = [dx / d, dy / d];
+                else {
+                    const c = Math.hypot(cx, cy) || 1;
+                    [nx, ny] = [cx / c || 1, cy / c];
+                }
+            }
+        }
+        return depth > 0 ? { depth, nx, ny } : null;
+    }
+
+    function separate(a: Body, b: Body | null, other: Shape) {
+        const hit = contact(a, other);
+        if (!hit) return;
+        const wa = b === null || b.pinned ? 1 : a.pinned ? 0 : 0.5;
+        const wb = 1 - wa;
+        const { depth, nx, ny } = hit;
+        move(a, nx * depth * wa, ny * depth * wa);
+        if (b) move(b, -nx * depth * wb, -ny * depth * wb);
+        // A dragged shape shoves what it hits instead of just nudging it.
+        if (other.pushing && !a.pinned) {
+            a.vx += nx * depth * PUSH_KICK;
+            a.vy += ny * depth * PUSH_KICK;
+        } else if (a.pushing && b && !b.pinned) {
+            b.vx -= nx * depth * PUSH_KICK;
+            b.vy -= ny * depth * PUSH_KICK;
+        }
+        const rel = (a.vx - (b?.vx ?? 0)) * nx + (a.vy - (b?.vy ?? 0)) * ny;
+        if (rel >= 0) return;
+        const j = -(1 + BODY_BOUNCE) * rel;
+        a.vx += j * wa * nx;
+        a.vy += j * wa * ny;
+        if (b) {
+            b.vx -= j * wb * nx;
+            b.vy -= j * wb * ny;
+        }
+    }
+
+    // Text is a padded rect. Bodies slide around it, never through it.
+    function resolveText(b: Body, dt: number) {
+        if (!text) return;
+        const r = Math.min(b.w, b.h) / 2;
+        const reach = r + TEXT_GAP * scale;
+        const midX = (text.l + text.r) / 2;
+        const midY = (text.t + text.b) / 2;
+        let nx = b.x - clamp(b.x, text.l, text.r);
+        let ny = b.y - clamp(b.y, text.t, text.b);
+        let d = Math.hypot(nx, ny);
+        if (d >= reach) return;
+        if (d === 0) {
+            const ex = b.x < midX ? text.l - b.x : text.r - b.x;
+            const ey = b.y < midY ? text.t - b.y : text.b - b.y;
+            if (Math.abs(ex) < Math.abs(ey)) [nx, ny, d] = [Math.sign(ex), 0, -Math.abs(ex)];
+            else [nx, ny, d] = [0, Math.sign(ey), -Math.abs(ey)];
+        } else {
+            nx /= d;
+            ny /= d;
+        }
+        const x = b.x + nx * (reach - d);
+        const y = b.y + ny * (reach - d);
+        const blockedX = x < b.w / 2 || x > W - b.w / 2;
+        const blockedY = y < b.h * (0.5 + b.headroom) || y > H - b.h / 2;
+        if (blockedX && !blockedY) {
+            b.vy += (b.y < midY ? -1 : 1) * TEXT_ESCAPE * dt;
+            return;
+        }
+        if (blockedY && !blockedX) {
+            b.vx += (b.x < midX ? -1 : 1) * TEXT_ESCAPE * dt;
+            return;
+        }
+        move(b, x - b.x, y - b.y);
+        const vn = b.vx * nx + b.vy * ny;
+        if (vn < 0) {
+            b.vx -= (1 + WALL_BOUNCE) * vn * nx;
+            b.vy -= (1 + WALL_BOUNCE) * vn * ny;
+        }
+    }
+
+    function resolveWalls(b: Body) {
+        const mx = b.w / 2;
+        const my = b.h / 2;
+        const top = b.h * (0.5 + b.headroom);
+        if (b.x < mx) {
+            move(b, mx - b.x, 0);
+            b.vx = Math.abs(b.vx) * WALL_BOUNCE;
+        }
+        if (b.x > W - mx) {
+            move(b, W - mx - b.x, 0);
+            b.vx = -Math.abs(b.vx) * WALL_BOUNCE;
+        }
+        if (b.y < top) {
+            move(b, 0, top - b.y);
+            b.vy = Math.abs(b.vy) * WALL_BOUNCE;
+        }
+        if (b.y > H - my) {
+            move(b, 0, H - my - b.y);
+            b.vy = -Math.abs(b.vy) * WALL_BOUNCE;
+        }
+    }
+
+    function separateAll(list: Body[]) {
+        for (let i = 0; i < list.length; i++) {
+            for (let j = i + 1; j < list.length; j++) separate(list[i], list[j], list[j]);
+            if (!list[i].pinned) for (const a of anchors) separate(list[i], null, a);
+        }
+    }
+
+    // ── Step ──
+    function step(dt: number, t: number) {
+        const list: Body[] = [];
+        const live = new Set<HTMLElement>();
+        scene.querySelectorAll<HTMLElement>("[data-goo]:not([data-no-float])").forEach((el) => {
+            let b = bodies.get(el);
+            if (!b) {
+                if (!el.getClientRects().length) return;
+                b = createBody(el);
+                bodies.set(el, b);
+            }
+            live.add(el);
+            list.push(b);
+        });
+        for (const el of bodies.keys()) if (!live.has(el)) bodies.delete(el);
+
+        const decay = Math.exp(-dt * 8);
+        ptr.vx *= decay;
+        ptr.vy *= decay;
+        const wake = Math.hypot(ptr.vx, ptr.vy) > 20 && !reducedMotion;
+        const drag = Math.pow(DRAG, dt * 60);
+        const rotDrag = Math.pow(ROT_DRAG, dt * 60);
+
+        for (const b of list) {
+            ({ w: b.w, h: b.h } = svgSize(b.svg));
+            b.pinned = b.el.classList.contains("is-pulling");
+            b.pushing = b.pinned;
+            if (b.pinned) {
+                [b.vx, b.vy, b.rotV] = [0, 0, 0];
+            } else {
+                if (!reducedMotion) {
+                    b.vx += (Math.sin(t * 0.65 + b.phase) * DRIFT + tilt.x * TILT) * dt;
+                    b.vy += (Math.cos(t * 0.48 + b.phase + 1.3) * DRIFT + tilt.y * TILT) * dt;
+                }
+                if (wake) {
+                    const reach = WAKE_RADIUS * scale + Math.min(b.w, b.h) / 2;
+                    const d = Math.hypot(b.x - ptr.x, b.y - ptr.y);
+                    if (d < reach) {
+                        const f = (1 - d / reach) ** 2 * WAKE_CARRY * dt;
+                        b.vx += (ptr.vx - b.vx) * f;
+                        b.vy += (ptr.vy - b.vy) * f;
+                        b.rotV += ptr.vx * f * 0.004;
+                    }
+                }
+                b.vx *= drag;
+                b.vy *= drag;
+                b.rotV *= rotDrag;
+                const speed = Math.hypot(b.vx, b.vy);
+                if (speed > MAX_SPEED) {
+                    b.vx *= MAX_SPEED / speed;
+                    b.vy *= MAX_SPEED / speed;
+                }
+                b.x += b.vx * dt;
+                b.y += b.vy * dt;
+                b.rot += b.rotV * dt * 35;
+                const target = 1 + Math.hypot(b.vx, b.vy) * 0.0004;
+                b.squash += (target - b.squash) * Math.min(1, dt * 6);
+            }
+            updatePixels(b);
+        }
+
+        for (const a of anchors) {
+            a.local.rects.forEach((rect, i) => {
+                const [wx, wy] = wobble(rect);
+                a.px[i] = a.cx[i] + wx * a.k;
+                a.py[i] = a.cy[i] + wy * a.k;
+            });
+            a.pushing = a.el.classList.contains("is-pulling");
+            fitBound(a);
+        }
+
+        // Separation and walls alternate; walls go last so nothing leaves the stage.
+        for (const b of list) {
+            if (b.pinned) continue;
+            resolveText(b, dt);
+            resolveWalls(b);
+        }
+        for (let pass = 0; pass < PASSES; pass++) {
+            separateAll(list);
+            for (const b of list) if (!b.pinned) resolveWalls(b);
+        }
+
+        for (const b of list) {
+            if (b.pinned) continue;
+            b.el.style.translate = `${(b.x - b.w / 2).toFixed(2)}px ${(b.y - b.h / 2).toFixed(2)}px`;
+            b.el.style.rotate = `${b.rot.toFixed(2)}deg`;
+            b.el.style.scale = b.squash.toFixed(4);
+        }
+    }
+
+    let last = 0;
+    let elapsed = 0;
+    function frame(now: number) {
+        const dt = Math.min((now - last) / 1000, 0.033);
+        last = now;
+        elapsed += dt;
+        step(dt, elapsed);
+        requestAnimationFrame(frame);
+    }
+
+    // Shapes stay hidden while the layout settles, then pop in.
+    function reveal() {
+        scene.classList.add("is-ready");
+        scene.querySelectorAll<HTMLElement>("[data-goo]").forEach((el, i) => {
+            el.querySelector("svg")?.animate(
+                [{ opacity: 0, scale: reducedMotion ? 1 : 0.6 }, { opacity: 1, scale: 1 }],
+                { duration: 320, delay: i * 30, easing: "cubic-bezier(0.23, 1, 0.32, 1)", fill: "backwards" },
+            );
+        });
+    }
+
+    async function start() {
+        await Promise.race([document.fonts.ready, new Promise((r) => setTimeout(r, 1500))]);
+        measure();
+        for (let i = 0; i < 90; i++) {
+            elapsed += 1 / 60;
+            step(1 / 60, elapsed);
+        }
+        reveal();
+        last = performance.now();
+        requestAnimationFrame(frame);
+    }
+
+    window.addEventListener("resize", measure);
+    if (copy) new ResizeObserver(measure).observe(copy);
+    start();
+</script>

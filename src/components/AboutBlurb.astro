@@ -138,6 +138,9 @@ const team = [
     .degree-copy a:hover, .degree-copy a:focus-visible { color: #ff28a8; }
     #team-links a:hover, #team-links a:focus-visible { color: var(--member-color); text-decoration: underline; }
     button:focus-visible, a:focus-visible { outline: 2px solid #ff28a8; outline-offset: 4px; }
+    @media (pointer: coarse) {
+        #team-links a, .degree-copy a { padding: 10px 2px; margin: -10px -2px; }
+    }
     @media (max-width: 640px) {
         #studio-intro { font-size: 16px; }
     }
@@ -186,7 +189,9 @@ const team = [
         team.addEventListener("pointerenter", (event) => {
             if (!email && event.pointerType === "mouse") setOpen(true);
         });
-        team.addEventListener("pointerleave", () => {
+        team.addEventListener("pointerleave", (event) => {
+            // Touch fires leave on finger lift; closing then blocks the link tap.
+            if (event.pointerType !== "mouse") return;
             if (!team.contains(document.activeElement)) setOpen(false);
         });
         trigger.addEventListener("click", async () => {

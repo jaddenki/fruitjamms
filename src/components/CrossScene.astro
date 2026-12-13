@@ -24,8 +24,6 @@ const crosses = [
 ---
 
 <div id="scene">
-    <canvas id="fluid-bg" aria-hidden="true"></canvas>
-
     {
         crosses.map(({ id, color, left, top, shape }) => {
             const vb = gridDimensions(SHAPE_GRIDS[shape]);
@@ -54,6 +52,7 @@ const crosses = [
         id="mascot"
         class="cross-wrap"
         data-goo
+        data-headroom="0.12"
         style="left:calc(50% - 110px);top:calc(50% - 350px);visibility:hidden;"
     >
         <svg
@@ -91,7 +90,6 @@ const crosses = [
     };
     const scaleScene = () => {
         scale = sceneScale();
-        window.__sceneScale = scale;
         scene.querySelectorAll<SVGSVGElement>("[data-goo]:not(#mascot) > svg").forEach(scaleSvg);
         scene.querySelectorAll<HTMLElement>("[data-bottom]").forEach((el) => {
             if (el.style.bottom !== "auto") el.style.bottom = `${Number(el.dataset.bottom) * scale}px`;
@@ -102,13 +100,16 @@ const crosses = [
     const positionMascot = () => {
         const bounds = scene.getBoundingClientRect();
         const text = copy.getBoundingClientRect();
-        const size = Math.round(220 * scale);
+        // Cap so the mascot, its bob, and its text gap fit above the copy.
+        const room = Math.floor(text.top - bounds.top - 40 * scale - 32);
+        const size = Math.round(Math.min(220 * scale, Math.max(110, room)));
         const svg = mascot.querySelector("svg")!;
         svg.setAttribute("width", String(size));
         svg.setAttribute("height", String(size));
+        mascot.style.visibility = "visible";
+        if ("float" in mascot.dataset) return;
         mascot.style.left = `${(bounds.width - size) / 2}px`;
         mascot.style.top = `${Math.max(20, text.top - bounds.top - size - 64)}px`;
-        mascot.style.visibility = "visible";
     };
     positionMascot();
     new ResizeObserver(positionMascot).observe(copy);
@@ -117,10 +118,6 @@ const crosses = [
         positionMascot();
     });
     document.fonts.ready.then(positionMascot);
-
-    declare global {
-        interface Window { __sceneScale?: number }
-    }
 
     stage.addEventListener("click", (event) => {
         if (window.__gooDidDrag?.() || !window.__gooSpawnHtml) return;
@@ -140,9 +137,10 @@ const crosses = [
         window.__gooRegister?.(wrap);
         spawned.push(wrap);
 
+        // Grows in so collisions push neighbors aside gradually.
         gsap.fromTo(svg,
-            { opacity: 0, scale: reducedMotion.matches ? 1 : 0.9, transformOrigin: "50% 50%" },
-            { opacity: 1, scale: 1, duration: 0.3, ease: "back.out(2)" },
+            { opacity: 0, scale: reducedMotion.matches ? 1 : 0.2, transformOrigin: "50% 50%" },
+            { opacity: 1, scale: 1, duration: 0.45, ease: "power3.out", clearProps: "transform" },
         );
 
         if (spawned.length > 40) {

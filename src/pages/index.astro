@@ -4,7 +4,7 @@ import CrossScene from "../components/CrossScene.astro";
 import GooPixels from "../components/GooPixels.astro";
 import IntroCorner from "../components/IntroCorner.astro";
 import NavPill from "../components/NavPill.astro";
-import FluidSim from "../components/FluidSim.astro";
+import FloatPhysics from "../components/FloatPhysics.astro";
 
 // Edit this grid to reshape the mascot.
 // Each row is a string of 10 chars: 'X' = filled, '.' = empty.
@@ -69,9 +69,6 @@ const mascotGrid = [
             description: "a product studio designing & shipping games, brand, and web work for those who want it to stick.",
             email: "fruit@jam.ms",
         })} />
-        <script type="importmap" is:inline>
-            { "imports": { "three": "https://esm.sh/three@0.170.0" } }
-        </script>
         <style is:global>
             @font-face {
                 font-family: "Authentic Sans";
@@ -117,15 +114,6 @@ const mascotGrid = [
                 background-size: 128px 128px;
             }
 
-            /* ── Fluid background canvas ── */
-            #fluid-bg {
-                position: absolute;
-                inset: 0;
-                width: 100%;
-                height: 100%;
-                display: block;
-            }
-
             /* ── White frame + black stage ── */
             #stage {
                 position: fixed;
@@ -162,6 +150,7 @@ const mascotGrid = [
             #mascot svg {
                 overflow: visible;
             }
+            #scene:not(.is-ready) [data-goo] { opacity: 0; }
             /* Mascot: gentle bob + squish (inner svg only) */
             @keyframes mascot-bob {
                 0%, 100% { transform: translateY(0) scaleY(1) scaleX(1); }
@@ -587,6 +576,6 @@ const mascotGrid = [
         {/* <IntroCorner /> */}
         <AboutBlurb />
         {/* <NavPill /> */}
-        <FluidSim />
+        <FloatPhysics />
     </body>
 </html>
