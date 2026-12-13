@@ -73,6 +73,7 @@ const flowers: {
                     class="bloom-wrap"
                     data-goo
                     data-no-float
+                    data-bottom={-(SINK_ROWS * PIXEL_STRIDE)}
                     style={`left:${left};bottom:${-(SINK_ROWS * PIXEL_STRIDE)}px;`}
                 >
                     <svg
@@ -101,6 +102,7 @@ const flowers: {
                 <div
                     class="bloom-wrap"
                     data-goo
+                    data-bottom={parseFloat(bottom)}
                     style={`left:${left};bottom:${bottom};`}
                 >
                     <svg
@@ -127,6 +129,7 @@ const flowers: {
             <div
                 class="bloom-wrap"
                 data-goo
+                data-bottom={parseFloat(bottom)}
                 style={`left:${left};bottom:${bottom};`}
             >
                 <svg
@@ -154,6 +157,7 @@ const flowers: {
                 <div
                     class={`bloom-wrap${hideOnMobile ? " hide-on-mobile" : ""}`}
                     data-goo
+                    data-bottom={parseFloat(bottom)}
                     style={`left:${left};bottom:${bottom};`}
                 >
                     <svg

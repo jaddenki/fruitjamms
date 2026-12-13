@@ -57,3 +57,8 @@ export function buildGooSvg(
         `<g class="goo-layer" filter="url(#gooey)">${rects}</g></svg>`
     );
 }
+
+/** Shrinks the goo scene on small or short viewports. */
+export function sceneScale(w = window.innerWidth, h = window.innerHeight): number {
+    return Math.min(1, Math.max(0.6, Math.min(w, h * 1.25) / 900));
+}

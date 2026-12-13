@@ -16,6 +16,10 @@ const team = [
             come from <span class="degrees inline-popover"><button type="button" aria-expanded="false" aria-controls="degree-tooltip" aria-describedby="degree-tooltip">technical degrees</button><span id="degree-tooltip" class="popover-panel" role="tooltip" inert><span class="team-goo" aria-hidden="true"></span><span class="degree-copy">cs and engineering</span></span></span> alongside plentiful freelance work.
         </p>
         <p class="contact">reach us at <span class="inline-popover" data-copy-email="fruit@jam.ms"><button type="button" aria-label="Copy email address: fruit@jam.ms" aria-expanded="false" aria-controls="email-tooltip">fruit [at] jam [dot] ms</button><span id="email-tooltip" class="popover-panel" inert><span class="team-goo" aria-hidden="true"></span><span class="degree-copy">email copied!</span></span></span><span class="copy-status" role="status"></span></p>
+        <a class="discord-cta" href="https://discord.gg/yFTeQK7zBa" target="_blank" rel="noopener noreferrer">
+            <svg viewBox="0 0 24 24" width="1.1em" height="1.1em" aria-hidden="true"><path fill="currentColor" d="M20.32 4.37A19.8 19.8 0 0 0 15.38 2.84a13.6 13.6 0 0 0-.63 1.29 18.4 18.4 0 0 0-5.5 0 13 13 0 0 0-.64-1.29A19.7 19.7 0 0 0 3.68 4.37C.55 9.04-.3 13.6.12 18.09a19.9 19.9 0 0 0 6.07 3.07c.49-.67.93-1.38 1.3-2.12a12.9 12.9 0 0 1-2.05-.98c.17-.13.34-.26.5-.4a14.2 14.2 0 0 0 12.12 0c.16.14.33.27.5.4-.65.39-1.34.72-2.05.98.37.74.81 1.45 1.3 2.12a19.8 19.8 0 0 0 6.07-3.07c.5-5.2-.84-9.72-3.56-13.72ZM8.02 15.33c-1.18 0-2.16-1.09-2.16-2.42s.95-2.42 2.16-2.42c1.21 0 2.18 1.1 2.16 2.42 0 1.33-.96 2.42-2.16 2.42Zm7.96 0c-1.18 0-2.16-1.09-2.16-2.42s.95-2.42 2.16-2.42c1.21 0 2.18 1.1 2.16 2.42 0 1.33-.95 2.42-2.16 2.42Z"/></svg>
+            join our discord
+        </a>
     </div>
 </main>
 
@@ -36,6 +40,25 @@ const team = [
     .copy { width: min(100%, 540px); pointer-events: auto; }
     .copy > p { text-wrap: pretty; }
     .contact { margin-top: 1.5em; }
+    .discord-cta {
+        display: inline-flex;
+        align-items: center;
+        gap: 0.5em;
+        min-height: 44px;
+        margin-top: 1.25em;
+        padding: 0 1.1em;
+        border-radius: 999px;
+        background: #ffffff;
+        color: #050005;
+        font-weight: bold;
+        letter-spacing: -0.04em;
+        transition: transform 160ms cubic-bezier(0.23, 1, 0.32, 1);
+    }
+    .discord-cta svg { flex-shrink: 0; }
+    @media (hover: hover) {
+        .discord-cta:hover { background: #ff28a8; color: #ffffff; }
+    }
+    .discord-cta:active { transform: scale(0.96); transition-duration: 100ms; }
     a { color: inherit; text-decoration: none; }
     .copy-status { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
     .inline-popover { position: relative; display: inline-block; }
@@ -115,12 +138,16 @@ const team = [
     .degree-copy a:hover, .degree-copy a:focus-visible { color: #ff28a8; }
     #team-links a:hover, #team-links a:focus-visible { color: var(--member-color); text-decoration: underline; }
     button:focus-visible, a:focus-visible { outline: 2px solid #ff28a8; outline-offset: 4px; }
+    @media (max-width: 640px) {
+        #studio-intro { font-size: 16px; }
+    }
     @media (max-width: 480px) {
         #studio-intro { padding: 24px; }
     }
     @media (prefers-reduced-motion: reduce) {
         .popover-panel, .team-goo { transition: none; }
         .team-goo::before, .inline-popover.is-open .team-goo::before, #team-links a, .degree-copy { transition: none; transform: none; }
+        .discord-cta, .discord-cta:active { transition: none; transform: none; }
     }
 </style>
 

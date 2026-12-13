@@ -6,13 +6,21 @@
     let W = window.innerWidth - FRAME * 2;
     let H = window.innerHeight - FRAME * 2;
 
-    const renderer = new THREE.WebGLRenderer({ canvas, antialias: false });
+    const LOW_POWER =
+        window.matchMedia("(pointer: coarse)").matches || Math.min(W, H) < 500;
+    const pixelRatio = () => (LOW_POWER ? 1 : Math.min(window.devicePixelRatio, 2));
+
+    const renderer = new THREE.WebGLRenderer({
+        canvas,
+        antialias: false,
+        powerPreference: LOW_POWER ? "low-power" : "default",
+    });
     renderer.setSize(W, H, false);
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.setPixelRatio(pixelRatio());
     renderer.autoClear = false;
 
-    const SIM = 128;
-    const ITERS = 14;
+    const SIM = LOW_POWER ? 96 : 128;
+    const ITERS = LOW_POWER ? 8 : 14;
     const VEL_DISS = 0.99;
     const CURL_STR = 26;
     const SPLAT_F = 5000;
@@ -259,6 +267,20 @@
     function getSceneDims() {
         const sr = sceneEl.getBoundingClientRect();
         return { W: sr.width, H: sr.height, left: sr.left, top: sr.top };
+    }
+
+    /** Nearest exit from the text box that keeps the body on stage. */
+    function textExit(b, mx, my, box, scene) {
+        const exits = [
+            { x: box.left - b.x, y: 0 }, { x: box.right - b.x, y: 0 },
+            { x: 0, y: box.top - b.y }, { x: 0, y: box.bottom - b.y },
+        ];
+        const onStage = exits.filter(({ x, y }) =>
+            b.x + x >= mx && b.x + x <= scene.W - mx && b.y + y >= my && b.y + y <= scene.H - my,
+        );
+        return (onStage.length ? onStage : exits).reduce((a, c) =>
+            Math.hypot(c.x, c.y) < Math.hypot(a.x, a.y) ? c : a,
+        );
     }
 
     function wallRestitution(impact) {
@@ -577,22 +599,27 @@
         }
     }
 
+    let physicsFrame = 0;
     function tickPhysics(dt) {
-        velEncMat.uniforms.uVel.value = blurRT2.texture;
-        runFX(velEncMat, velEncRT);
-        renderer.readRenderTargetPixels(
-            velEncRT,
-            0,
-            0,
-            ENC_SIZE,
-            ENC_SIZE,
-            velPixels,
-        );
+        // GPU readback stalls the pipeline; skip alternate frames on phones.
+        if (!LOW_POWER || physicsFrame++ % 2 === 0) {
+            velEncMat.uniforms.uVel.value = blurRT2.texture;
+            runFX(velEncMat, velEncRT);
+            renderer.readRenderTargetPixels(
+                velEncRT,
+                0,
+                0,
+                ENC_SIZE,
+                ENC_SIZE,
+                velPixels,
+            );
+        }
 
         physicsT += dt;
         const scene = getSceneDims();
         const menuObs = getMenuObstacle(scene);
         const textBounds = document.querySelector("#studio-intro .copy")?.getBoundingClientRect();
+        const sceneScale = window.__sceneScale ?? 1;
         let menuRiseVy = 0;
         if (menuObs && prevMenuTop !== null) {
             menuRiseVy = (menuObs.top - prevMenuTop) / Math.max(dt, 0.001);
@@ -653,18 +680,16 @@
             if (penB > 0) b.vy -= penB * WALL_SPRING * dt;
             if (menuObs) applyMenuForces(b, mx, my, menuObs, dt, menuRiseVy);
             if (textBounds) {
-                const padding = Math.hypot(mx, my) + 32;
+                const padding = Math.hypot(mx, my) + 32 * sceneScale;
                 const left = textBounds.left - scene.left - padding;
                 const right = textBounds.right - scene.left + padding;
                 const top = textBounds.top - scene.top - padding;
                 const bottom = textBounds.bottom - scene.top + padding;
-                const reach = 100;
+                const reach = 100 * sceneScale;
                 if (b.x > left - reach && b.x < right + reach && b.y > top - reach && b.y < bottom + reach) {
-                    const exits = [
-                        { x: left - reach - b.x, y: 0 }, { x: right + reach - b.x, y: 0 },
-                        { x: 0, y: top - reach - b.y }, { x: 0, y: bottom + reach - b.y },
-                    ];
-                    const exit = exits.reduce((a, c) => Math.hypot(c.x, c.y) < Math.hypot(a.x, a.y) ? c : a);
+                    const exit = textExit(b, mx, my, {
+                        left: left - reach, right: right + reach, top: top - reach, bottom: bottom + reach,
+                    }, scene);
                     const distance = Math.hypot(exit.x, exit.y);
                     const force = Math.min(distance / reach, 2) ** 2 * 1800;
                     if (exit.x) b.vx += Math.sign(exit.x) * force * dt;
@@ -696,17 +721,13 @@
             resolveSceneWalls(b, mx, my, scene);
             if (menuObs) softenMenuOverlap(b, mx, my, menuObs, dt);
             if (textBounds) {
-                const padding = Math.hypot(mx, my) + 32;
+                const padding = Math.hypot(mx, my) + 32 * sceneScale;
                 const left = textBounds.left - scene.left - padding;
                 const right = textBounds.right - scene.left + padding;
                 const top = textBounds.top - scene.top - padding;
                 const bottom = textBounds.bottom - scene.top + padding;
                 if (b.x > left && b.x < right && b.y > top && b.y < bottom) {
-                    const exits = [
-                        { x: left - b.x, y: 0 }, { x: right - b.x, y: 0 },
-                        { x: 0, y: top - b.y }, { x: 0, y: bottom - b.y },
-                    ];
-                    const exit = exits.reduce((a, c) => Math.hypot(c.x, c.y) < Math.hypot(a.x, a.y) ? c : a);
+                    const exit = textExit(b, mx, my, { left, right, top, bottom }, scene);
                     b.x += exit.x;
                     b.y += exit.y;
                     if (exit.x) b.vx = Math.sign(exit.x) * Math.max(110, Math.abs(b.vx) * 0.65);
@@ -736,11 +757,20 @@
     // ── Mouse pointer ────────────────────────────────────────────────────────
     const ptr = { x: 0.5, y: 0.5, px: 0.5, py: 0.5, moved: false };
 
-    window.addEventListener("mousemove", (e) => {
+    function setPtr(e) {
         const r = canvas.getBoundingClientRect();
         ptr.x = (e.clientX - r.left) / r.width;
         ptr.y = 1 - (e.clientY - r.top) / r.height;
+    }
+    window.addEventListener("pointermove", (e) => {
+        setPtr(e);
         ptr.moved = true;
+    });
+    window.addEventListener("pointerdown", (e) => {
+        if (e.pointerType === "mouse") return;
+        setPtr(e);
+        ptr.px = ptr.x;
+        ptr.py = ptr.y;
     });
 
     // ── Gyroscope: tilt → virtual pointer → fluid splat ─────────────────────
@@ -859,6 +889,6 @@
         W = window.innerWidth - FRAME * 2;
         H = window.innerHeight - FRAME * 2;
         renderer.setSize(W, H, false);
-        renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+        renderer.setPixelRatio(pixelRatio());
     });
 </script>

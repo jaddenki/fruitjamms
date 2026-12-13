@@ -73,6 +73,7 @@ const crosses = [
 
 <script>
     import { gsap } from "gsap";
+    import { sceneScale } from "../lib/gooGrids";
 
     const stage = document.querySelector<HTMLElement>("#stage")!;
     const scene = document.querySelector<HTMLElement>("#scene")!;
@@ -81,10 +82,27 @@ const crosses = [
     const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
     const mascot = document.querySelector<HTMLElement>("#mascot")!;
     const copy = document.querySelector<HTMLElement>("#studio-intro .copy")!;
+    let scale = sceneScale();
+    const scaleSvg = (svg: SVGSVGElement) => {
+        svg.dataset.baseW ??= svg.getAttribute("width")!;
+        svg.dataset.baseH ??= svg.getAttribute("height")!;
+        svg.setAttribute("width", String(Number(svg.dataset.baseW) * scale));
+        svg.setAttribute("height", String(Number(svg.dataset.baseH) * scale));
+    };
+    const scaleScene = () => {
+        scale = sceneScale();
+        window.__sceneScale = scale;
+        scene.querySelectorAll<SVGSVGElement>("[data-goo]:not(#mascot) > svg").forEach(scaleSvg);
+        scene.querySelectorAll<HTMLElement>("[data-bottom]").forEach((el) => {
+            if (el.style.bottom !== "auto") el.style.bottom = `${Number(el.dataset.bottom) * scale}px`;
+        });
+    };
+    scaleScene();
+
     const positionMascot = () => {
         const bounds = scene.getBoundingClientRect();
         const text = copy.getBoundingClientRect();
-        const size = window.innerWidth <= 480 ? 144 : 220;
+        const size = Math.round(220 * scale);
         const svg = mascot.querySelector("svg")!;
         svg.setAttribute("width", String(size));
         svg.setAttribute("height", String(size));
@@ -94,8 +112,15 @@ const crosses = [
     };
     positionMascot();
     new ResizeObserver(positionMascot).observe(copy);
-    window.addEventListener("resize", positionMascot);
+    window.addEventListener("resize", () => {
+        scaleScene();
+        positionMascot();
+    });
     document.fonts.ready.then(positionMascot);
+
+    declare global {
+        interface Window { __sceneScale?: number }
+    }
 
     stage.addEventListener("click", (event) => {
         if (window.__gooDidDrag?.() || !window.__gooSpawnHtml) return;
@@ -107,6 +132,7 @@ const crosses = [
         wrap.dataset.goo = "";
         wrap.innerHTML = window.__gooSpawnHtml(color, shape);
         const svg = wrap.querySelector("svg")!;
+        scaleSvg(svg);
         const bounds = scene.getBoundingClientRect();
         wrap.style.left = `${event.clientX - bounds.left - Number(svg.getAttribute("width")) / 2}px`;
         wrap.style.top = `${event.clientY - bounds.top - Number(svg.getAttribute("height")) / 2}px`;

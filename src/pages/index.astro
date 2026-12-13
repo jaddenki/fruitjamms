@@ -98,6 +98,10 @@ const mascotGrid = [
                 background: #ffffff;
                 font-family: "Authentic Sans", sans-serif;
                 letter-spacing: -0.05em;
+                overscroll-behavior: none;
+                -webkit-text-size-adjust: 100%;
+                text-size-adjust: 100%;
+                -webkit-tap-highlight-color: transparent;
             }
             ::selection { background: #ff28a8; color: #ffffff; }
 
@@ -130,6 +134,7 @@ const mascotGrid = [
                 border-radius: var(--frame-radius);
                 z-index: 0;
                 cursor: default;
+                touch-action: pinch-zoom;
             }
 
             /* ── Scene (crosses + mascot, clipped to stage) ── */
